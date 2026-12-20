@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">VoxShift</string>
+    <string name="nav_studio">Studio</string>
+    <string name="nav_tune">Tune</string>
+    <string name="nav_library">Library</string>
+    <string name="cd_record">Start recording voice</string>
+    <string name="cd_stop_record">Stop recording voice</string>
+    <string name="cd_play_pause">Play or pause voice clip</string>
+    <string name="cd_import_audio">Import audio file</string>
+    <string name="cd_save_clip">Save transformed clip</string>
+    <string name="cd_share_clip">Share voice clip</string>
+    <string name="cd_export_clip">Export WAV file to device</string>
+    <string name="cd_delete_clip">Delete saved clip</string>
+    <string name="cd_rename_clip">Rename saved clip</string>
+    <string name="cd_open_in_studio">Open clip in studio</string>
+    <string name="cd_live_monitor">Toggle live headphone monitor</string>
+    <string name="permission_mic_title">Microphone Access Needed</string>
+    <string name="permission_mic_body">VoxShift processes your voice locally on your device to shift pitch and formant. No audio ever leaves your phone.</string>
+    <string name="permission_grant">Allow Microphone</string>
+    <string name="empty_library_title">No Saved Voices Yet</string>
+    <string name="empty_library_subtitle">Record or import a voice clip in the Studio, apply your favorite preset, and tap Save to build your collection.</string>
+    <string name="live_headphone_notice">Wear wired or low-latency headphones before enabling Live Monitor to avoid speaker feedback.</string>
+    <string name="share_chooser_title">Share Voice Clip</string>
+</resources>

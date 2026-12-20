@@ -1,0 +1,6 @@
+{
+  "name": "VoxShift",
+  "description": "Real-time and studio male-to-female voice changer with pitch shifting, formant sculpting, voice presets, live headphone monitoring, and WAV export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
