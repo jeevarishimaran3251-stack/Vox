@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.audio.SavedVoiceClip
+import com.example.firebase.CloudClipMeta
 import com.example.ui.FormatUtils
 import com.example.ui.VoxShiftUiState
 import com.example.ui.components.MiniWaveformBars
@@ -79,6 +81,8 @@ fun LibraryScreen(
     onExportClip: (SavedVoiceClip) -> Unit,
     onRenameClip: (String, String) -> Unit,
     onDeleteClip: (String) -> Unit,
+    onApplyCloudRecipe: (CloudClipMeta) -> Unit,
+    onDeleteCloudRecipe: (String) -> Unit,
     onGoToStudio: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -188,6 +192,7 @@ fun LibraryScreen(
                     val isPlaying = state.playingLibraryClipId == clip.id
                     LibraryClipCard(
                         clip = clip,
+                        isSynced = clip.id in state.syncedClipIds,
                         isPlaying = isPlaying,
                         progress = if (isPlaying) state.libraryPlaybackProgress else 0f,
                         onPlayToggle = { onPlayClip(clip) },
@@ -200,6 +205,62 @@ fun LibraryScreen(
                         },
                         onDelete = { clipToDelete = clip },
                     )
+                }
+
+                val localIds = state.savedClips.map { it.id }.toSet()
+                val remoteOnly = state.cloudClipMeta.filter { it.localClipId !in localIds }
+                if (remoteOnly.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Synced Recipes (Cloud Only)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ElectricCyan,
+                        )
+                    }
+                    items(remoteOnly, key = { "remote_${it.id}" }) { meta ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = StudioSurface,
+                            border = BorderStroke(1.dp, StudioOutline.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(meta.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(
+                                        text = "${meta.presetName} · ${FormatUtils.formatSemitones(meta.pitchSemitones.toFloat())}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted,
+                                    )
+                                }
+                                Row {
+                                    IconButton(onClick = { onApplyCloudRecipe(meta) }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Tune,
+                                            contentDescription = "Load voice recipe",
+                                            tint = ElectricCyan,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteCloudRecipe(meta.localClipId) }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Delete cloud recipe",
+                                            tint = ErrorCoral,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -274,6 +335,7 @@ fun LibraryScreen(
 @Composable
 private fun LibraryClipCard(
     clip: SavedVoiceClip,
+    isSynced: Boolean,
     isPlaying: Boolean,
     progress: Float,
     onPlayToggle: () -> Unit,
@@ -338,6 +400,15 @@ private fun LibraryClipCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted,
                         )
+                        if (isSynced) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = "Synced to cloud",
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                 }
             }

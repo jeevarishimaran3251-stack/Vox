@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
@@ -45,8 +46,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,10 +61,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.audio.VoiceLibraryRepository
+import com.example.firebase.VoxShiftCloudRepository
+import com.example.firebase.authStateFlow
+import com.example.firebase.signOutGoogle
 import com.example.ui.StudioDestination
 import com.example.ui.VoxShiftViewModel
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.screens.TuneScreen
@@ -72,6 +84,10 @@ import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.VoxShiftTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,15 +98,54 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             VoxShiftTheme {
-                VoxShiftApp()
+                VoxShiftRoot()
             }
         }
     }
 }
 
 @Composable
-fun VoxShiftApp(viewModel: VoxShiftViewModel = viewModel()) {
+fun VoxShiftRoot() {
+    val auth = remember { Firebase.auth }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        AuthScreen(onAuthSuccess = {})
+    } else {
+        // Key composition AND ViewModel by uid so switching accounts disposes old Firestore listeners
+        key(user.uid) {
+            val viewModel: VoxShiftViewModel = viewModel(
+                key = user.uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY]) {
+                            "APPLICATION_KEY missing from CreationExtras"
+                        }
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        VoxShiftViewModel(
+                            appContext = app.applicationContext,
+                            repository = VoiceLibraryRepository(app.applicationContext),
+                            cloudRepository = VoxShiftCloudRepository(db),
+                            currentUserId = user.uid,
+                        )
+                    }
+                },
+            )
+            VoxShiftApp(user = user, viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+fun VoxShiftApp(
+    user: FirebaseUser,
+    viewModel: VoxShiftViewModel,
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -159,7 +214,6 @@ fun VoxShiftApp(viewModel: VoxShiftViewModel = viewModel()) {
         viewModel.consumeSnackbar()
     }
 
-    // Back from secondary tabs returns cleanly to Studio
     BackHandler(enabled = state.selectedTab != StudioDestination.STUDIO) {
         viewModel.selectTab(StudioDestination.STUDIO)
     }
@@ -283,10 +337,17 @@ fun VoxShiftApp(viewModel: VoxShiftViewModel = viewModel()) {
 
                             StudioDestination.TUNE -> TuneScreen(
                                 state = state,
+                                userEmail = user.email ?: user.displayName,
                                 onUpdateSettings = { viewModel.updateSettings(it) },
                                 onApplyToClip = { viewModel.applyCurrentSettingsToClip() },
                                 onResetPreset = { viewModel.resetToDefaultPreset() },
                                 onToggleLiveMonitor = { requestMicAndRun(MicAction.LIVE_MONITOR) },
+                                onSaveCloudPreset = { name -> viewModel.saveCustomPresetToCloud(name) },
+                                onDeleteCloudPreset = { id -> viewModel.deleteCustomPreset(id) },
+                                onSignOut = {
+                                    viewModel.stopAllPlayback()
+                                    signOutGoogle(credentialManager, scope)
+                                },
                             )
 
                             StudioDestination.LIBRARY -> LibraryScreen(
@@ -301,6 +362,8 @@ fun VoxShiftApp(viewModel: VoxShiftViewModel = viewModel()) {
                                 },
                                 onRenameClip = { id, name -> viewModel.renameClip(id, name) },
                                 onDeleteClip = { viewModel.deleteClip(it) },
+                                onApplyCloudRecipe = { meta -> viewModel.applyCloudClipRecipe(meta) },
+                                onDeleteCloudRecipe = { localId -> viewModel.deleteCloudClipMeta(localId) },
                                 onGoToStudio = { viewModel.selectTab(StudioDestination.STUDIO) },
                             )
                         }
@@ -316,7 +379,7 @@ private enum class MicAction {
     LIVE_MONITOR,
 }
 
-private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {
+private fun queryDisplayName(context: Context, uri: Uri): String? {
     var cursor: Cursor? = null
     return try {
         cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)

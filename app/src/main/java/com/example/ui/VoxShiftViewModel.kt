@@ -1,9 +1,10 @@
 package com.example.ui
 
-import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import android.util.Log
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.audio.AudioEngineController
@@ -14,11 +15,17 @@ import com.example.audio.VoicePreset
 import com.example.audio.VoicePresets
 import com.example.audio.VoiceSettings
 import com.example.audio.WavCodec
+import com.example.firebase.CloudClipMeta
+import com.example.firebase.CloudVoicePreset
+import com.example.firebase.VoxShiftCloudRepository
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,12 +64,22 @@ data class VoxShiftUiState(
     val isLiveMonitoring: Boolean = false,
     val audioLevel: Float = 0f,
     val savedClips: List<SavedVoiceClip> = emptyList(),
+    val cloudPresets: List<CloudVoicePreset> = emptyList(),
+    val cloudClipMeta: List<CloudClipMeta> = emptyList(),
+    val cloudSyncError: String? = null,
+    val isCloudSaving: Boolean = false,
     val playingLibraryClipId: String? = null,
     val libraryPlaybackProgress: Float = 0f,
     val snackbarMessage: String? = null,
 ) {
+    val allPresets: List<VoicePreset>
+        get() = cloudPresets.map { it.toVoicePreset() } + VoicePresets.All
+
+    val syncedClipIds: Set<String>
+        get() = cloudClipMeta.map { it.localClipId }.toSet()
+
     val activePresetName: String
-        get() = VoicePresets.findById(selectedPresetId)?.name ?: "Custom"
+        get() = allPresets.firstOrNull { it.id == selectedPresetId }?.name ?: "Custom"
 
     val activeWaveform: List<Float>
         get() = when (monitorMode) {
@@ -71,9 +88,12 @@ data class VoxShiftUiState(
         }
 }
 
-class VoxShiftViewModel(application: Application) : AndroidViewModel(application) {
-    private val appContext = application.applicationContext
-    private val repository = VoiceLibraryRepository(appContext)
+class VoxShiftViewModel(
+    private val appContext: Context,
+    private val repository: VoiceLibraryRepository,
+    private val cloudRepository: VoxShiftCloudRepository,
+    private val currentUserId: String,
+) : ViewModel() {
     private val audioEngine = AudioEngineController(viewModelScope)
 
     private val _uiState = MutableStateFlow(VoxShiftUiState())
@@ -87,6 +107,45 @@ class VoxShiftViewModel(application: Application) : AndroidViewModel(application
     init {
         audioEngine.updateLiveSettings(VoicePresets.NaturalWoman.settings)
         refreshLibrary()
+        observeCloudData()
+    }
+
+    private fun observeCloudData() {
+        viewModelScope.launch {
+            cloudRepository.observeCustomPresets(currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing custom presets", rootError)
+                    _uiState.update {
+                        it.copy(cloudSyncError = rootError.message ?: "Unable to sync presets.")
+                    }
+                }
+                .collect { presets ->
+                    _uiState.update { it.copy(cloudPresets = presets, cloudSyncError = null) }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeClipMetadata(currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing clip metadata", rootError)
+                    _uiState.update {
+                        it.copy(cloudSyncError = rootError.message ?: "Unable to sync clip history.")
+                    }
+                }
+                .collect { metas ->
+                    _uiState.update { it.copy(cloudClipMeta = metas) }
+                }
+        }
     }
 
     fun selectTab(tab: StudioDestination) {
@@ -122,10 +181,66 @@ class VoxShiftViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun applyCloudClipRecipe(meta: CloudClipMeta) {
+        val settings = meta.toVoiceSettings()
+        audioEngine.updateLiveSettings(settings)
+        _uiState.update {
+            it.copy(
+                selectedTab = StudioDestination.TUNE,
+                selectedPresetId = null,
+                settings = settings,
+                settingsDirty = originalSamples.isNotEmpty(),
+                snackbarMessage = "Loaded voice recipe from \"${meta.title}\".",
+            )
+        }
+    }
+
+    fun saveCustomPresetToCloud(name: String) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) {
+            showMessage("Enter a preset name first.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCloudSaving = true) }
+            val result = cloudRepository.saveCustomPreset(cleanName, _uiState.value.settings)
+            _uiState.update { it.copy(isCloudSaving = false) }
+            result.onSuccess { docId ->
+                _uiState.update {
+                    it.copy(
+                        selectedPresetId = "cloud_$docId",
+                        settingsDirty = false,
+                        snackbarMessage = "Saved \"$cleanName\" to your cloud presets.",
+                    )
+                }
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to save cloud preset.")
+            }
+        }
+    }
+
+    fun deleteCustomPreset(presetId: String) {
+        val rawId = presetId.removePrefix("cloud_")
+        viewModelScope.launch {
+            val result = cloudRepository.deleteCustomPreset(rawId)
+            result.onSuccess {
+                _uiState.update {
+                    val nextId = if (it.selectedPresetId == presetId) VoicePresets.NaturalWoman.id else it.selectedPresetId
+                    it.copy(
+                        selectedPresetId = nextId,
+                        snackbarMessage = "Removed custom preset from cloud.",
+                    )
+                }
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not delete cloud preset.")
+            }
+        }
+    }
+
     fun updateSettings(transform: (VoiceSettings) -> VoiceSettings) {
         val next = transform(_uiState.value.settings)
         audioEngine.updateLiveSettings(next)
-        val matched = VoicePresets.All.firstOrNull { it.settings == next }?.id
+        val matched = _uiState.value.allPresets.firstOrNull { it.settings == next }?.id
         _uiState.update {
             it.copy(
                 settings = next,
@@ -402,7 +517,7 @@ class VoxShiftViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val state = _uiState.value
             val title = customTitle?.trim()?.ifBlank { state.activeClipTitle } ?: state.activeClipTitle
-            repository.saveClip(
+            val saved = repository.saveClip(
                 title = title,
                 presetId = state.selectedPresetId,
                 presetName = state.activePresetName,
@@ -412,12 +527,18 @@ class VoxShiftViewModel(application: Application) : AndroidViewModel(application
                 originalPitchHz = state.originalPitchHz,
                 shiftedPitchHz = state.shiftedPitchHz,
             )
+            val syncResult = cloudRepository.syncClipMetadata(saved)
             val clips = repository.loadClips()
+            val msg = if (syncResult.isSuccess) {
+                "Saved \"$title\" & synced recipe to cloud."
+            } else {
+                "Saved \"$title\" locally (cloud sync pending)."
+            }
             _uiState.update {
                 it.copy(
                     savedClips = clips,
                     activeClipTitle = title,
-                    snackbarMessage = "Saved \"$title\" to Library.",
+                    snackbarMessage = msg,
                 )
             }
         }
@@ -489,6 +610,9 @@ class VoxShiftViewModel(application: Application) : AndroidViewModel(application
     fun renameClip(id: String, newTitle: String) {
         viewModelScope.launch {
             val updated = repository.renameClip(id, newTitle)
+            if (id in _uiState.value.syncedClipIds) {
+                cloudRepository.renameClipMetadata(id, newTitle)
+            }
             _uiState.update { it.copy(savedClips = updated, snackbarMessage = "Clip renamed.") }
         }
     }
@@ -497,7 +621,18 @@ class VoxShiftViewModel(application: Application) : AndroidViewModel(application
         if (_uiState.value.playingLibraryClipId == id) stopAllPlayback()
         viewModelScope.launch {
             val updated = repository.deleteClip(id)
+            if (id in _uiState.value.syncedClipIds) {
+                cloudRepository.deleteClipMetadata(id)
+            }
             _uiState.update { it.copy(savedClips = updated, snackbarMessage = "Clip deleted.") }
+        }
+    }
+
+    fun deleteCloudClipMeta(localClipId: String) {
+        viewModelScope.launch {
+            val res = cloudRepository.deleteClipMetadata(localClipId)
+            res.onSuccess { showMessage("Removed cloud recipe.") }
+                .onFailure { showMessage("Could not remove cloud recipe.") }
         }
     }
 
@@ -596,5 +731,9 @@ class VoxShiftViewModel(application: Application) : AndroidViewModel(application
         super.onCleared()
         processJob?.cancel()
         audioEngine.release()
+    }
+
+    private companion object {
+        const val TAG = "VoxShiftVM"
     }
 }

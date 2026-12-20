@@ -17,23 +17,35 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,12 +76,18 @@ import kotlin.math.roundToInt
 @Composable
 fun TuneScreen(
     state: VoxShiftUiState,
+    userEmail: String?,
     onUpdateSettings: ((VoiceSettings) -> VoiceSettings) -> Unit,
     onApplyToClip: () -> Unit,
     onResetPreset: () -> Unit,
     onToggleLiveMonitor: () -> Unit,
+    onSaveCloudPreset: (String) -> Unit,
+    onDeleteCloudPreset: (String) -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+    var presetNameInput by remember { mutableStateOf("") }
     val s = state.settings
     val baseMaleHz = state.originalPitchHz ?: 125f
     val estFemaleHz = s.shiftedFrequencyEstimate(baseMaleHz)
@@ -360,7 +378,187 @@ fun TuneScreen(
             )
         }
 
+        Spacer(Modifier.height(10.dp))
+
+        OutlinedButton(
+            onClick = {
+                presetNameInput = if (state.selectedPresetId?.startsWith("cloud_") == true) {
+                    state.activePresetName
+                } else {
+                    ""
+                }
+                showSavePresetDialog = true
+            },
+            enabled = !state.isCloudSaving,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("save_cloud_preset_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.CloudUpload,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (state.isCloudSaving) "Syncing Preset…" else "Save Recipe as Cloud Preset",
+                style = MaterialTheme.typography.titleSmall,
+            )
+        }
+
+        if (state.cloudPresets.isNotEmpty()) {
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "Your Cloud Presets (${state.cloudPresets.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+            )
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.cloudPresets.forEach { cp ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = StudioSurface,
+                        border = BorderStroke(1.dp, StudioOutline.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = null,
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(cp.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(
+                                        text = "${FormatUtils.formatSemitones(cp.pitchSemitones.toFloat())} · ${String.format(Locale.US, "%.2fx", cp.formantRatio)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onDeleteCloudPreset(cp.id) },
+                                modifier = Modifier.testTag("delete_cloud_preset_${cp.id}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Delete cloud preset",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        // Account & Sync Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = StudioSurfaceElevated,
+            border = BorderStroke(1.dp, StudioOutline.copy(alpha = 0.7f)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Cloud Account",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricCyan,
+                    )
+                    Text(
+                        text = userEmail ?: "Google Account Connected",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = "${state.cloudPresets.size} presets · ${state.cloudClipMeta.size} synced clips",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onSignOut,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, StudioOutline),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("sign_out_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Sign Out")
+                }
+            }
+        }
+
         Spacer(Modifier.height(28.dp))
+    }
+
+    if (showSavePresetDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            containerColor = StudioSurfaceElevated,
+            title = { Text("Save Cloud Preset", color = TextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = presetNameInput,
+                    onValueChange = { if (it.length <= 40) presetNameInput = it },
+                    label = { Text("Preset name") },
+                    placeholder = { Text("e.g., Velvet Soprano") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cloud_preset_name_input"),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveCloudPreset(presetNameInput)
+                        showSavePresetDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_save_cloud_preset_button"),
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

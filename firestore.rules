@@ -1,0 +1,137 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidVoiceParams(data) {
+      return isValidNumberRange(data.pitchSemitones, -2.0, 14.0) &&
+             isValidNumberRange(data.formantRatio, 0.90, 1.45) &&
+             isValidNumberRange(data.breathiness, 0.0, 1.0) &&
+             isValidNumberRange(data.brightness, -0.6, 1.0) &&
+             isValidNumberRange(data.chestCutHz, 60.0, 260.0) &&
+             isValidNumberRange(data.warmth, 0.0, 1.0);
+    }
+
+    function isValidCloudVoicePreset(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             isValidVoiceParams(data) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudClipMeta(data, userId) {
+      return data.userId == userId &&
+             data.localClipId is string && data.localClipId.size() >= 1 && data.localClipId.size() <= 64 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.presetName is string && data.presetName.size() >= 1 && data.presetName.size() <= 40 &&
+             isValidVoiceParams(data) &&
+             data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 600000 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 50000000 &&
+             (!('originalPitchHz' in data) || data.originalPitchHz == null || isValidNumberRange(data.originalPitchHz, 40.0, 600.0)) &&
+             (!('shiftedPitchHz' in data) || data.shiftedPitchHz == null || isValidNumberRange(data.shiftedPitchHz, 40.0, 1000.0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // User-scoped custom voice presets
+    match /users/{userId}/custom_presets/{presetId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(presetId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(presetId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'pitchSemitones', 'formantRatio',
+                         'breathiness', 'brightness', 'chestCutHz', 'warmth',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'pitchSemitones', 'formantRatio',
+                         'breathiness', 'brightness', 'chestCutHz', 'warmth',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudVoicePreset(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(presetId) &&
+                       isValidCloudVoicePreset(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'pitchSemitones', 'formantRatio',
+                         'breathiness', 'brightness', 'chestCutHz', 'warmth',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(presetId);
+    }
+
+    // User-scoped saved voice clip metadata
+    match /users/{userId}/clips/{clipId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(clipId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(clipId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'localClipId', 'title', 'presetName',
+                         'pitchSemitones', 'formantRatio', 'breathiness',
+                         'brightness', 'chestCutHz', 'warmth',
+                         'durationMs', 'fileSizeBytes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'localClipId', 'title', 'presetName',
+                         'pitchSemitones', 'formantRatio', 'breathiness',
+                         'brightness', 'chestCutHz', 'warmth',
+                         'durationMs', 'fileSizeBytes',
+                         'originalPitchHz', 'shiftedPitchHz',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudClipMeta(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(clipId) &&
+                       isValidCloudClipMeta(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().localClipId == existing().localClipId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'presetName', 'pitchSemitones', 'formantRatio',
+                         'breathiness', 'brightness', 'chestCutHz', 'warmth',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(clipId);
+    }
+  }
+}

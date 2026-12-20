@@ -522,7 +522,7 @@ fun StudioScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(horizontal = 2.dp),
         ) {
-            items(VoicePresets.All, key = { it.id }) { preset ->
+            items(state.allPresets, key = { it.id }) { preset ->
                 val isSelected = state.selectedPresetId == preset.id
                 PresetCard(
                     preset = preset,

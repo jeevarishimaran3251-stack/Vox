@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "CloudVoicePreset": {
+      "title": "CloudVoicePreset",
+      "description": "A user-customized male-to-female voice transformation preset synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name for the custom preset (1 to 40 chars)."
+        },
+        "pitchSemitones": {
+          "type": "number",
+          "description": "Pitch shift in semitones (-2.0 to 14.0)."
+        },
+        "formantRatio": {
+          "type": "number",
+          "description": "Vocal tract formant scaling ratio (0.90 to 1.45)."
+        },
+        "breathiness": {
+          "type": "number",
+          "description": "Envelope-modulated airiness amount (0.0 to 1.0)."
+        },
+        "brightness": {
+          "type": "number",
+          "description": "Vocal presence and high-shelf boost (-0.6 to 1.0)."
+        },
+        "chestCutHz": {
+          "type": "number",
+          "description": "High-pass filter cutoff frequency in Hz (60.0 to 260.0)."
+        },
+        "warmth": {
+          "type": "number",
+          "description": "Analog harmonic softening amount (0.0 to 1.0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "pitchSemitones",
+        "formantRatio",
+        "breathiness",
+        "brightness",
+        "chestCutHz",
+        "warmth",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudClipMeta": {
+      "title": "CloudClipMeta",
+      "description": "Cloud-synced metadata and DSP recipe for a saved VoxShift voice clip.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "localClipId": {
+          "type": "string",
+          "description": "Associated local WAV clip identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the saved clip (1 to 80 chars)."
+        },
+        "presetName": {
+          "type": "string",
+          "description": "Name of the preset applied (1 to 40 chars)."
+        },
+        "pitchSemitones": {
+          "type": "number",
+          "description": "Pitch shift in semitones (-2.0 to 14.0)."
+        },
+        "formantRatio": {
+          "type": "number",
+          "description": "Vocal tract formant scaling ratio (0.90 to 1.45)."
+        },
+        "breathiness": {
+          "type": "number",
+          "description": "Breathiness amount (0.0 to 1.0)."
+        },
+        "brightness": {
+          "type": "number",
+          "description": "Brightness EQ amount (-0.6 to 1.0)."
+        },
+        "chestCutHz": {
+          "type": "number",
+          "description": "High-pass cutoff frequency in Hz (60.0 to 260.0)."
+        },
+        "warmth": {
+          "type": "number",
+          "description": "Warmth saturation amount (0.0 to 1.0)."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Duration in milliseconds (0 to 600000)."
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Local WAV file size in bytes (0 to 50000000)."
+        },
+        "originalPitchHz": {
+          "type": "number",
+          "description": "Optional detected male fundamental pitch in Hz."
+        },
+        "shiftedPitchHz": {
+          "type": "number",
+          "description": "Optional detected shifted female fundamental pitch in Hz."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "localClipId",
+        "title",
+        "presetName",
+        "pitchSemitones",
+        "formantRatio",
+        "breathiness",
+        "brightness",
+        "chestCutHz",
+        "warmth",
+        "durationMs",
+        "fileSizeBytes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/custom_presets/{presetId}": {
+      "schema": {
+        "$ref": "#/entities/CloudVoicePreset"
+      },
+      "description": "Private user-scoped custom voice preset recipes."
+    },
+    "/users/{userId}/clips/{clipId}": {
+      "schema": {
+        "$ref": "#/entities/CloudClipMeta"
+      },
+      "description": "Private user-scoped voice clip metadata and DSP settings history."
+    }
+  }
+}
